@@ -241,6 +241,12 @@ tbody tr.row-chk-enviada .row-name{color:var(--text-muted);font-weight:500;}
 .chk-filterbar .field{margin-bottom:0;min-width:220px;flex:1;}
 .chk-filterbar .field.field-select{flex:none;min-width:200px;}
 @media (max-width:900px){.chk-cards{grid-template-columns:repeat(2,1fr);}}
+.auth-gate{position:fixed;inset:0;z-index:9999;background:var(--navy-950);display:flex;align-items:center;justify-content:center;padding:20px;}
+.auth-gate-box{background:var(--navy-900);border:1px solid var(--navy-700);border-radius:var(--radius-lg);padding:32px 28px;max-width:360px;width:100%;box-shadow:var(--shadow-lg);}
+.auth-gate-brand{display:flex;align-items:center;gap:12px;}
+.auth-gate h2{color:#fff;}
+.auth-gate .field label{color:#B9C4DA;}
+.auth-gate .btn-primary{margin-top:4px;}
 .table-empty{padding:60px 20px;text-align:center;color:var(--text-muted);}
 .table-empty .ic{font-size:32px;margin-bottom:10px;display:block;color:var(--border-strong);}
 .pagination{display:flex;align-items:center;gap:6px;justify-content:flex-end;padding:12px 16px;flex:none;
@@ -387,6 +393,7 @@ tbody tr.row-chk-enviada .row-name{color:var(--text-muted);font-weight:500;}
 </style>
 </head>
 <body>
+<div id="auth-gate-root"></div>
 <div id="app">
   <nav class="sidebar">
     <div class="brand">
@@ -410,7 +417,7 @@ tbody tr.row-chk-enviada .row-name{color:var(--text-muted);font-weight:500;}
     <div class="sidebar-foot">
       <div class="user-badge" id="user-badge-row"></div>
       <div class="sync-status"><span class="sync-dot" id="sync-dot"></span><span id="sync-label">Dados salvos neste navegador</span></div>
-      <div style="font-size:10.5px;color:#4C5E82;padding:4px 2px 0;">Versão 2026-07-28.50</div>
+      <div style="font-size:10.5px;color:#4C5E82;padding:4px 2px 0;">Versão 2026-07-28.51</div>
     </div>
   </nav>
   <div class="main">
@@ -522,6 +529,7 @@ function initFirebase(){
     startTecnicosSync();
     startSituacaoEspecialSync();
     startChecklistSync();
+    startSistemaUsuariosSync();
     return true;
   }catch(e){ console.error('SAGP: erro ao iniciar Firebase', e); return false; }
 }
@@ -707,56 +715,103 @@ function checklistAbrirServidores(sapFiltro){
         '<div class="modal-body">'+body+'</div>'+
       '</div></div>';
 }
+function addTecnicoNomeLista(nome){
+  nome = (nome||'').trim();
+  if(!nome) return Promise.reject(new Error('Digite um nome.'));
+  if(getTecnicoOptions().indexOf(nome)!==-1) return Promise.resolve('existente');
+  var novaLista = TECNICO_EXTRA_OPTS.concat([nome]);
+  if(firebaseReady && db){
+    return db.collection(TECNICOS_CONFIG_COLLECTION).doc(TECNICOS_CONFIG_DOC).set({extra: novaLista}, {merge:true});
+  }
+  TECNICO_EXTRA_OPTS = novaLista;
+  return Promise.resolve('local');
+}
 function addTecnicoExtra(nome, senha){
-  if(senha !== ADMIN_ACTION_PASSWORD){ toast('Senha incorreta.', true); return; }
   if(senha !== ADMIN_ACTION_PASSWORD){ toast('Senha incorreta.', true); return; }
   nome = (nome||'').trim();
   if(!nome){ toast('Digite um nome.', true); return; }
   if(getTecnicoOptions().indexOf(nome)!==-1){ toast('Esse nome já está cadastrado.', true); return; }
-  var novaLista = TECNICO_EXTRA_OPTS.concat([nome]);
-  if(firebaseReady && db){
-    db.collection(TECNICOS_CONFIG_COLLECTION).doc(TECNICOS_CONFIG_DOC).set({extra: novaLista}, {merge:true}).then(function(){
-      toast('"'+nome+'" adicionado à lista de Técnico em Tratativa.');
-    }).catch(function(err){
-      console.error(err);
-      if(err && err.code==='permission-denied'){
-        toast('As regras do Firestore ainda não liberam a coleção "sagp_config". Peça ao Claude o texto atualizado das regras.', true);
-      } else {
-        toast('Erro ao salvar no servidor. Verifique a internet.', true);
-      }
-    });
-  } else {
-    TECNICO_EXTRA_OPTS = novaLista;
-    toast('"'+nome+'" adicionado (salvo apenas neste navegador — Firebase não configurado).');
-  }
+  addTecnicoNomeLista(nome).then(function(){
+    toast('"'+nome+'" adicionado à lista de Técnico em Tratativa.');
+  }).catch(function(err){
+    console.error(err);
+    if(err && err.code==='permission-denied'){
+      toast('As regras do Firestore ainda não liberam a coleção "sagp_config". Peça ao Claude o texto atualizado das regras.', true);
+    } else {
+      toast('Erro ao salvar no servidor. Verifique a internet.', true);
+    }
+  });
 }
-/* ============ LOGIN (Firebase Authentication) — opcional, não bloqueia o uso do sistema.
-   Só passa a valer de verdade quando as regras do Firestore forem trocadas para exigir
-   "request.auth != null" (ver instruções pedidas ao Claude). Até lá é só um recurso extra. */
+/* ============ LOGIN (Firebase Authentication) — acesso obrigatório: enquanto não houver
+   usuário autenticado, a tela de login (#auth-gate-root) cobre o sistema inteiro. Isso só é
+   aplicado quando o Authentication do Firebase está disponível (authReady); sem Firebase
+   configurado, o sistema segue no modo local antigo, sem exigir login. */
 var AUTH_DOMAIN_SUFFIX = '@sagp.local';
 var auth = null;
 var authReady = false;
+var authGateState = null; /* null = escondido, 'checking' = verificando sessão, 'login' = exige login */
+/* Conta real do administrador (criada direto no Console do Firebase). As demais contas
+   (uma por técnico) são criadas de dentro do próprio SAGP, em Configurações > Usuários do
+   Sistema, e seguem a convenção slugify(nome)+AUTH_DOMAIN_SUFFIX — por isso não precisam de
+   um mapa fixo: dá pra descobrir o nome de volta a partir do e-mail, em tempo real. */
+var ADMIN_EMAIL = 'cdessa@hotmail.com';
+var ADMIN_DISPLAY_NAME = 'Claudio Dessa';
+function isAdminEmail(email){ return !!email && String(email).trim().toLowerCase()===ADMIN_EMAIL.toLowerCase(); }
 function slugifyName(name){
   return name.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z]+/g,'.').replace(/^\.+|\.+$/g,'');
 }
-var EMAIL_TO_NAME = {};
-TECNICO_BASE_OPTS.forEach(function(name){ EMAIL_TO_NAME[slugifyName(name)+AUTH_DOMAIN_SUFFIX] = name; });
+function nameForLoginEmail(email){
+  if(!email) return null;
+  var low = String(email).trim().toLowerCase();
+  if(isAdminEmail(low)) return ADMIN_DISPLAY_NAME;
+  var all = getTecnicoOptions();
+  for(var i=0;i<all.length;i++){
+    if((slugifyName(all[i])+AUTH_DOMAIN_SUFFIX).toLowerCase()===low) return all[i];
+  }
+  return null;
+}
+function renderAuthGate(state){
+  authGateState = state;
+  var root = byId('auth-gate-root');
+  if(!root) return;
+  if(!state){ root.innerHTML=''; root.style.display='none'; return; }
+  root.style.display='flex';
+  if(state==='checking'){
+    root.innerHTML = '<div class="auth-gate"><div class="auth-gate-box">'+
+      '<div class="auth-gate-brand"><div class="brand-mark">S</div><div><div class="brand-title">SAGP</div><div class="brand-sub">Acompanhamento e Gestão de Profissionais</div></div></div>'+
+      '<p style="color:#B9C4DA;margin-top:18px;font-size:13px">Verificando sessão...</p></div></div>';
+    return;
+  }
+  root.innerHTML = '<div class="auth-gate"><div class="auth-gate-box">'+
+    '<div class="auth-gate-brand"><div class="brand-mark">S</div><div><div class="brand-title">SAGP</div><div class="brand-sub">Acompanhamento e Gestão de Profissionais</div></div></div>'+
+    '<h2 style="margin:18px 0 4px;font-size:17px">Acesso restrito</h2>'+
+    '<p style="color:#B9C4DA;font-size:13px;margin-bottom:16px">Entre com seu usuário e senha para continuar.</p>'+
+    '<div class="field"><label>Usuário</label><input type="text" id="gate-login-user" placeholder="nome.sobrenome" autocomplete="username"></div>'+
+    '<div class="field"><label>Senha</label><input type="password" id="gate-login-pass" autocomplete="current-password"></div>'+
+    '<div id="gate-login-error" style="display:none;color:#FF9D91;font-size:12px;margin-bottom:8px"></div>'+
+    '<button class="btn btn-primary" style="width:100%" data-action="do-login-gate">Entrar</button>'+
+    '</div></div>';
+  setTimeout(function(){ var el=byId('gate-login-user'); if(el) el.focus(); },30);
+}
 function initAuth(){
-  if(typeof firebase==='undefined' || !firebase.auth) return;
+  if(typeof firebase==='undefined' || !firebase.auth){ renderAuthGate(null); return; }
   try{
     auth = firebase.auth();
     authReady = true;
+    renderAuthGate('checking');
     auth.onAuthStateChanged(function(user){
       if(user){
-        var name = EMAIL_TO_NAME[(user.email||'').toLowerCase()] || (user.email==='admin'+AUTH_DOMAIN_SUFFIX ? 'Administrador' : null);
+        var name = nameForLoginEmail(user.email);
         UI.loggedInEmail = user.email;
         if(name){ UI.currentUserName = name; try{ localStorage.setItem('sagp_current_user', name); }catch(e){} }
+        renderAuthGate(null);
       } else {
         UI.loggedInEmail = null;
+        renderAuthGate('login');
       }
       renderUserBadge();
     });
-  }catch(e){ console.warn('SAGP: erro ao iniciar Authentication', e); }
+  }catch(e){ console.warn('SAGP: erro ao iniciar Authentication', e); renderAuthGate(null); }
 }
 function openLoginPopup(){
   byId('lightbox-root').innerHTML =
@@ -771,22 +826,22 @@ function openLoginPopup(){
       '</div></div>';
   byId('login-user').focus();
 }
-function doLogin(){
+function attemptLogin(userVal, pass, errElId){
   if(!auth){ toast('Authentication não está configurado ainda.', true); return; }
-  var userVal = (byId('login-user').value||'').trim().toLowerCase();
-  var pass = byId('login-pass').value||'';
+  userVal = (userVal||'').trim().toLowerCase();
   if(!userVal || !pass) return;
   var email = userVal.indexOf('@')!==-1 ? userVal : userVal+AUTH_DOMAIN_SUFFIX;
-  var errEl = byId('login-error');
-  errEl.style.display = 'none';
+  var errEl = byId(errElId);
+  if(errEl) errEl.style.display = 'none';
   auth.signInWithEmailAndPassword(email, pass).then(function(){
     closeLightbox();
     toast('Login realizado.');
   }).catch(function(err){
-    errEl.textContent = 'Usuário ou senha incorretos.';
-    errEl.style.display = 'block';
+    if(errEl){ errEl.textContent = 'Usuário ou senha incorretos.'; errEl.style.display = 'block'; }
   });
 }
+function doLogin(){ attemptLogin(byId('login-user').value, byId('login-pass').value, 'login-error'); }
+function doLoginGate(){ attemptLogin(byId('gate-login-user').value, byId('gate-login-pass').value, 'gate-login-error'); }
 function doLogout(){
   if(auth) auth.signOut();
   UI.loggedInEmail = null;
@@ -794,6 +849,81 @@ function doLogout(){
   try{ localStorage.removeItem('sagp_current_user'); }catch(e){}
   renderUserBadge();
   toast('Você saiu.');
+}
+/* ============ USUÁRIOS DO SISTEMA (criação de login/senha pelo admin, sem precisar do
+   Console do Firebase) ============
+   Criar um usuário pelo SDK do cliente loga automaticamente como ele, derrubando a sessão
+   de quem está criando — por isso usa-se um segundo app do Firebase (mesma config, instância
+   separada) só pra esse cadastro, e desloga dele em seguida. sagp_usuarios_criados é apenas
+   um registro (nome/e-mail/data) pra exibir a lista em Configurações; a conta de login em si
+   fica no Firebase Authentication e só pode ser removida de lá (o SDK do cliente não permite
+   que um usuário apague outro). */
+var SISTEMA_USUARIOS_COLLECTION = 'sagp_usuarios_criados';
+var SISTEMA_USUARIOS_LIST = [];
+var secondaryAuthApp = null;
+function getSecondaryAuth(){
+  if(!secondaryAuthApp){
+    secondaryAuthApp = firebase.initializeApp(FIREBASE_CONFIG, 'Secondary');
+  }
+  return secondaryAuthApp.auth();
+}
+function startSistemaUsuariosSync(){
+  db.collection(SISTEMA_USUARIOS_COLLECTION).onSnapshot(function(snapshot){
+    var list = [];
+    snapshot.forEach(function(doc){ list.push(doc.data()); });
+    list.sort(function(a,b){ return (a.nome||'').localeCompare(b.nome||'','pt-BR'); });
+    SISTEMA_USUARIOS_LIST = list;
+    if(UI.view==='importar') render();
+  }, function(err){ console.warn('SAGP: erro ao sincronizar usuários do sistema', err); });
+}
+function criarUsuarioSistema(nome, senha, senha2){
+  nome = (nome||'').trim();
+  if(!nome){ toast('Digite o nome completo.', true); return; }
+  if(!senha || senha.length<6){ toast('A senha deve ter pelo menos 6 caracteres.', true); return; }
+  if(senha !== senha2){ toast('As senhas não conferem.', true); return; }
+  if(!firebaseReady || !db){ toast('Isso exige conexão com o Firebase.', true); return; }
+  var email = slugifyName(nome)+AUTH_DOMAIN_SUFFIX;
+  var secAuth;
+  try{ secAuth = getSecondaryAuth(); }catch(e){ console.error(e); toast('Erro ao preparar a criação do usuário.', true); return; }
+  secAuth.createUserWithEmailAndPassword(email, senha).then(function(){
+    return secAuth.signOut();
+  }).then(function(){
+    return addTecnicoNomeLista(nome);
+  }).then(function(){
+    return db.collection(SISTEMA_USUARIOS_COLLECTION).doc(email).set({
+      nome:nome, email:email, criadoEm:todayIso(), criadoPor:UI.loggedInEmail||''
+    });
+  }).then(function(){
+    toast('Acesso criado para "'+nome+'". Usuário de login: '+email.replace(AUTH_DOMAIN_SUFFIX,''));
+    closeModal();
+  }).catch(function(err){
+    console.error(err);
+    if(err && err.code==='auth/email-already-in-use'){ toast('Já existe um acesso cadastrado com esse nome.', true); }
+    else if(err && err.code==='auth/weak-password'){ toast('Senha muito fraca — use pelo menos 6 caracteres.', true); }
+    else if(err && err.code==='permission-denied'){ toast('As regras do Firestore ainda não liberam a coleção "sagp_usuarios_criados". Peça ao Claude o texto atualizado das regras.', true); }
+    else { toast('Erro ao criar o acesso: '+(err&&err.message?err.message:'verifique a internet'), true); }
+  });
+}
+function openCriarUsuarioModal(){
+  var root = byId('modal-root');
+  root.innerHTML =
+    '<div class="modal-overlay" data-action="close-modal-bg">'+
+      '<div class="modal" data-action="stop-prop" style="max-width:420px">'+
+        '<div class="modal-header"><div class="modal-header-text"><h2>Criar acesso ao sistema</h2><div class="sub">Gera um login próprio (e-mail interno + senha) pra essa pessoa entrar no SAGP</div></div>'+
+        '<button class="icon-btn modal-close" data-action="close-modal" aria-label="Fechar">&#10005;</button></div>'+
+        '<div class="modal-body">'+
+          '<div class="field"><label>Nome completo <span class="req">*</span></label><input type="text" id="nu-nome" placeholder="Ex: Teresa Cristina"></div>'+
+          '<div class="field"><label>Senha <span class="req">*</span></label><input type="password" id="nu-senha" placeholder="Mínimo 6 caracteres"></div>'+
+          '<div class="field"><label>Confirmar senha <span class="req">*</span></label><input type="password" id="nu-senha2"></div>'+
+          '<div class="alert alert-info"><span class="ic">&#9432;</span><div>O usuário de login será gerado automaticamente a partir do nome (ex: "Teresa Cristina" → <code>teresa.cristina</code>). A pessoa poderá entrar digitando só essa parte, sem o domínio.</div></div>'+
+        '</div>'+
+        '<div class="modal-footer"><button class="btn" data-action="close-modal">Cancelar</button>'+
+        '<button class="btn btn-primary" data-action="save-criar-usuario">Criar acesso</button></div>'+
+      '</div></div>';
+  setTimeout(function(){ var el=byId('nu-nome'); if(el) el.focus(); },30);
+}
+function saveCriarUsuarioModal(){
+  criarUsuarioSistema(byId('nu-nome').value, byId('nu-senha').value, byId('nu-senha2').value);
 }
 function updateSyncStatus(state, msg){
   var dot = byId('sync-dot'); var label = byId('sync-label');
@@ -2638,6 +2768,19 @@ function renderImportar(){
       '</div></div>';
   }
   html += '</div>';
+  if(isAdminEmail(UI.loggedInEmail)){
+    html += '<div class="card" style="margin-top:16px">'+
+      '<div class="card-title">Usuários do sistema</div>'+
+      '<div class="card-sub">Cria o login e senha de cada técnico pra entrar no SAGP. O usuário de login é gerado a partir do nome (ex: "Teresa Cristina" → <code>teresa.cristina</code>) e a pessoa pode trocar a senha depois, se quiser. Visível apenas para o administrador.</div>'+
+      '<button class="btn btn-primary" data-action="open-criar-usuario"><span class="ic">&#128273;</span>Criar acesso para alguém</button>';
+    if(SISTEMA_USUARIOS_LIST.length){
+      html += '<div class="table-wrap table-wrap-standalone" style="margin-top:14px"><table><thead><tr><th>NOME</th><th>USUÁRIO DE LOGIN</th><th>CRIADO EM</th></tr></thead><tbody>'+
+        SISTEMA_USUARIOS_LIST.map(function(u){ return '<tr><td>'+esc(u.nome)+'</td><td><code>'+esc((u.email||'').replace(AUTH_DOMAIN_SUFFIX,''))+'</code></td><td>'+fmtDate(u.criadoEm)+'</td></tr>'; }).join('')+
+        '</tbody></table></div>'+
+        '<div style="margin-top:8px;font-size:12px;color:var(--text-secondary)">Pra remover o acesso de alguém, é preciso excluir a conta direto no Console do Firebase (Authentication &gt; Usuários) — o SAGP não tem permissão para apagar login de terceiros.</div>';
+    }
+    html += '</div>';
+  }
   html += '<div class="card" style="margin-top:16px">'+
     '<div class="card-title">Cadastrar técnico em "Quem é você"</div>'+
     '<div class="card-sub">Adiciona um nome novo à lista de Técnico em Tratativa, disponível em toda a equipe. Ação restrita — exige senha.</div>'+
@@ -2971,6 +3114,7 @@ function wireGlobalEvents(){
   document.addEventListener('focusin', function(e){ if(e.target && e.target.id==='f-observacoes') handleObservacoesFocus(e.target); });
   document.addEventListener('focusout', function(e){ if(e.target && e.target.id==='f-observacoes') handleObservacoesBlur(e.target); });
   document.addEventListener('keydown', function(e){ if(e.target && e.target.id==='f-observacoes' && e.key==='Enter' && !e.shiftKey) handleObservacoesEnter(e, e.target); });
+  document.addEventListener('keydown', function(e){ if(e.target && (e.target.id==='gate-login-pass'||e.target.id==='gate-login-user') && e.key==='Enter') doLoginGate(); });
   document.addEventListener('beforeinput', function(e){ if(e.target && e.target.id==='f-observacoes') handleObservacoesBeforeInput(e, e.target); });
   document.addEventListener('paste', handleImagePaste);
   document.addEventListener('dragover', function(e){ var dz=e.target.closest && e.target.closest('.dropzone'); if(dz){ e.preventDefault(); dz.classList.add('drag'); } });
@@ -3058,6 +3202,9 @@ function handleDelegatedClick(e){
   else if(action==='switch-user') openUserSwitcher();
   else if(action==='open-login-popup') openLoginPopup();
   else if(action==='do-login') doLogin();
+  else if(action==='do-login-gate') doLoginGate();
+  else if(action==='open-criar-usuario') openCriarUsuarioModal();
+  else if(action==='save-criar-usuario') saveCriarUsuarioModal();
   else if(action==='do-logout') doLogout();
   else if(action==='set-current-user') setCurrentUser(el.dataset.name);
   else if(action==='view-only-ficha') viewOnlyFicha(el.dataset.id);
