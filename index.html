@@ -410,7 +410,7 @@ tbody tr.row-chk-enviada .row-name{color:var(--text-muted);font-weight:500;}
     <div class="sidebar-foot">
       <div class="user-badge" id="user-badge-row"></div>
       <div class="sync-status"><span class="sync-dot" id="sync-dot"></span><span id="sync-label">Dados salvos neste navegador</span></div>
-      <div style="font-size:10.5px;color:#4C5E82;padding:4px 2px 0;">Versão 2026-07-28.49</div>
+      <div style="font-size:10.5px;color:#4C5E82;padding:4px 2px 0;">Versão 2026-07-28.50</div>
     </div>
   </nav>
   <div class="main">
@@ -605,16 +605,27 @@ function startChecklistSync(){
     render();
   }, function(err){ console.warn('SAGP: erro ao sincronizar checklist', err); });
 }
+function checklistSaveError(err, sap, revertValue){
+  console.error(err);
+  if(revertValue===undefined) delete CHECKLIST_MARCADAS[sap]; else CHECKLIST_MARCADAS[sap] = revertValue;
+  render();
+  if(err && err.code==='permission-denied'){
+    toast('As regras do Firestore ainda não liberam a coleção "sagp_checklist_envios". Peça ao Claude o texto atualizado das regras.', true);
+  } else {
+    toast('Erro ao salvar. Verifique a internet.', true);
+  }
+}
 function checklistSetMarcada(sap, marcar){
   if(!firebaseReady || !db){ toast('Isso exige conexão com o Firebase.', true); return; }
+  var anterior = CHECKLIST_MARCADAS[sap];
   if(marcar){
     CHECKLIST_MARCADAS[sap] = new Date().toISOString();
     db.collection(CHECKLIST_COLLECTION).doc(sap).set({sap:sap, enviadoEm:CHECKLIST_MARCADAS[sap]})
-      .catch(function(err){ console.error(err); toast('Erro ao salvar. Verifique a internet.', true); });
+      .catch(function(err){ checklistSaveError(err, sap, anterior); });
   } else {
     delete CHECKLIST_MARCADAS[sap];
     db.collection(CHECKLIST_COLLECTION).doc(sap).delete()
-      .catch(function(err){ console.error(err); toast('Erro ao salvar. Verifique a internet.', true); });
+      .catch(function(err){ checklistSaveError(err, sap, anterior); });
   }
   render();
 }
