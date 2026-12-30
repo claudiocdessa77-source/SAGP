@@ -421,7 +421,7 @@ tbody tr.row-chk-enviada .row-name{color:var(--text-muted);font-weight:500;}
     <div class="sidebar-foot">
       <div class="user-badge" id="user-badge-row"></div>
       <div class="sync-status"><span class="sync-dot" id="sync-dot"></span><span id="sync-label">Dados salvos neste navegador</span></div>
-      <div style="font-size:10.5px;color:#4C5E82;padding:4px 2px 0;">Versão 2026-12-29.2</div>
+      <div style="font-size:10.5px;color:#4C5E82;padding:4px 2px 0;">Versão 2026-12-29.4</div>
     </div>
   </nav>
   <div class="main">
@@ -642,6 +642,58 @@ function checklistSetMarcada(sap, marcar){
   }
   render();
 }
+/* Unidades de Salvador já avisadas (lista informada pelo usuário em 29/12/2026) — usada uma única vez para recompor as marcações perdidas. */
+var CHECKLIST_RESTAURAR_SAPS = ["10005934", "10006022", "10005916", "10006033", "10005954", "10005907", "10006171", "10006130", "10006012", "10006143", "10005910", "10005982", "10005967", "10005940", "10005984", "10006066", "10006157", "10005925", "10006103", "10005906", "10005931", "10005942", "10006014", "10005920", "10005912", "10006031", "10005979", "10005994", "10006055", "10006173", "10005900", "10005913", "10006071", "10005908", "10005938", "10006155", "10005973", "10005904", "10005997", "10006019", "10006015", "10006044"];
+var CHECKLIST_RESTAURAR_FLAG = 'sgd_checklist_restaurado_v1';
+function checklistRestaurarPendentes(){
+  try{ if(localStorage.getItem(CHECKLIST_RESTAURAR_FLAG)) return []; }catch(e){}
+  return CHECKLIST_RESTAURAR_SAPS.filter(function(sap){ return !CHECKLIST_MARCADAS[sap]; });
+}
+function checklistRestaurarLista(){
+  var pend = checklistRestaurarPendentes();
+  if(!pend.length){ toast('Todas as unidades dessa lista já estão marcadas.'); return; }
+  if(!confirm('Marcar como enviadas as '+pend.length+' unidades da lista que você informou (Salvador)?\n\nAs que já estão marcadas não mudam. Dá pra desfazer depois.')) return;
+  checklistGuardarUndo('Restaurar lista de envios ('+pend.length+' unidades)');
+  pend.forEach(function(sap){ checklistSetMarcada(sap,true); });
+  try{ localStorage.setItem(CHECKLIST_RESTAURAR_FLAG,'1'); }catch(e){}
+  toast(pend.length+' unidades marcadas como enviadas.');
+}
+var CHECKLIST_UNDO_KEY = 'sgd_checklist_undo_v1';
+function checklistGuardarUndo(rotulo){
+  try{ localStorage.setItem(CHECKLIST_UNDO_KEY, JSON.stringify({rotulo:rotulo, quando:new Date().toISOString(), marcadas:CHECKLIST_MARCADAS})); }catch(e){}
+}
+function checklistLerUndo(){
+  try{ var r = localStorage.getItem(CHECKLIST_UNDO_KEY); return r ? JSON.parse(r) : null; }catch(e){ return null; }
+}
+function checklistDesfazerLote(){
+  var u = checklistLerUndo();
+  if(!u){ toast('Não há ação em lote para desfazer.', true); return; }
+  if(!firebaseReady || !db){ toast('Isso exige conexão com o Firebase.', true); return; }
+  if(!confirm('Restaurar as marcações como estavam antes de "'+u.rotulo+'"?\n\nIsso substitui o estado atual do checklist.')) return;
+  var alvo = u.marcadas || {};
+  var batch = db.batch();
+  var todos = {};
+  Object.keys(CHECKLIST_MARCADAS).forEach(function(k){ todos[k]=1; });
+  Object.keys(alvo).forEach(function(k){ todos[k]=1; });
+  Object.keys(todos).forEach(function(sap){
+    var ref = db.collection(CHECKLIST_COLLECTION).doc(sap);
+    if(alvo[sap]) batch.set(ref, {sap:sap, enviadoEm:alvo[sap]}); else batch.delete(ref);
+  });
+  batch.commit().then(function(){
+    CHECKLIST_MARCADAS = Object.assign({}, alvo);
+    try{ localStorage.removeItem(CHECKLIST_UNDO_KEY); }catch(e){}
+    toast('Marcações restauradas.'); render();
+  }).catch(function(err){ console.error(err); toast('Erro ao restaurar. Verifique a internet.', true); });
+}
+function checklistLote(marcar){
+  var alvo = checklistVisiveis().filter(function(u){ return marcar ? !CHECKLIST_MARCADAS[u.sap] : !!CHECKLIST_MARCADAS[u.sap]; });
+  if(!alvo.length){ toast('Nenhuma unidade para '+(marcar?'marcar':'desmarcar')+' na lista atual.', true); return; }
+  var rotulo = (marcar?'Marcar':'Desmarcar')+' visíveis ('+alvo.length+' unidades)';
+  if(!confirm(rotulo+'?\n\nSe errar, use o botão "Desfazer último lote".')) return;
+  checklistGuardarUndo(rotulo);
+  alvo.forEach(function(u){ checklistSetMarcada(u.sap, marcar); });
+  toast(rotulo+' — concluído. Dá pra desfazer.');
+}
 function checklistVisiveis(){
   var termo = (UI.checklistBusca||'').trim().toLowerCase();
   var mun = UI.checklistMunicipio||'';
@@ -681,6 +733,8 @@ function renderChecklist(){
     '</select></div>'+
     '<button class="btn btn-sm" data-action="checklist-marcar-visiveis" title="Marca como enviadas as unidades visíveis na lista">Marcar visíveis</button>'+
     '<button class="btn btn-sm" data-action="checklist-desmarcar-visiveis" title="Desmarca as unidades visíveis na lista">Desmarcar visíveis</button>'+
+    (checklistRestaurarPendentes().length ? '<button class="btn btn-sm btn-primary" data-action="checklist-restaurar-lista" title="Marca as unidades de Salvador que você já tinha avisado">Recompor envios de Salvador ('+checklistRestaurarPendentes().length+')</button>' : '')+
+    (checklistLerUndo() ? '<button class="btn btn-sm" data-action="checklist-desfazer-lote" title="Restaura as marcações como estavam antes do último lote">&#8630; Desfazer último lote</button>' : '')+
     '</div>'+
     '<div class="results-count">Exibindo <b>'+lista.length+'</b> de '+CHECKLIST_UNIDADES.length+' unidades · Marcações salvas e sincronizadas entre todas as máquinas conectadas.</div>';
   html += '</div>';
@@ -3421,8 +3475,10 @@ function handleDelegatedClick(e){
   else if(action==='remove-situacao-especial'){ if(el.dataset.cadastro) removeSituacaoEspecial(el.dataset.cadastro); }
   else if(action==='checklist-filtro'){ UI.checklistFiltro = el.dataset.filtro; render(); }
   else if(action==='checklist-abrir-servidores'){ checklistAbrirServidores(el.dataset.sap||null); }
-  else if(action==='checklist-marcar-visiveis'){ checklistVisiveis().forEach(function(u){ if(!CHECKLIST_MARCADAS[u.sap]) checklistSetMarcada(u.sap,true); }); toast('Unidades visíveis marcadas como enviadas.'); }
-  else if(action==='checklist-desmarcar-visiveis'){ checklistVisiveis().forEach(function(u){ if(CHECKLIST_MARCADAS[u.sap]) checklistSetMarcada(u.sap,false); }); toast('Unidades visíveis desmarcadas.'); }
+  else if(action==='checklist-marcar-visiveis'){ checklistLote(true); }
+  else if(action==='checklist-desmarcar-visiveis'){ checklistLote(false); }
+  else if(action==='checklist-desfazer-lote'){ checklistDesfazerLote(); }
+  else if(action==='checklist-restaurar-lista'){ checklistRestaurarLista(); }
   else if(action==='contato-uee-editar'){ openContatoUeeModal(el.dataset.id); }
   else if(action==='save-contato-uee'){ saveContatoUeeModal(el.dataset.id); }
   else if(action==='clear-selection'){ UI.selected.clear(); render(); }
