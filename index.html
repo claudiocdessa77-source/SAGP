@@ -247,6 +247,11 @@ tbody tr.row-chk-enviada .row-name{color:var(--text-muted);font-weight:500;}
 .chk-filterbar .field.field-select{flex:none;min-width:200px;}
 .wa-chip{display:inline-flex;align-items:center;gap:4px;font-size:11.5px;color:var(--success-700,#1a7a4c);text-decoration:none;font-weight:500;}
 .wa-chip:hover{text-decoration:underline;}
+.wa-off{font-size:11.5px;color:var(--text-secondary);}
+.wa-off-tag{display:inline-block;font-size:10.5px;padding:0 6px;border-radius:10px;background:var(--danger-100,#FBE3DF);color:var(--danger-700,#A3301E);margin-left:2px;}
+.wa-check{display:flex;align-items:center;gap:4px;font-size:10.5px;color:var(--text-muted);cursor:pointer;margin-top:1px;}
+.wa-check input{width:12px;height:12px;margin:0;}
+@media print{.wa-check{display:none !important;}}
 .muted-sm{font-size:11px;color:var(--text-muted);margin-top:2px;}
 @media (max-width:900px){.chk-cards{grid-template-columns:repeat(2,1fr);}}
 .auth-gate{position:fixed;inset:0;z-index:9999;background:var(--navy-950);display:flex;align-items:center;justify-content:center;padding:20px;}
@@ -426,7 +431,7 @@ tbody tr.row-chk-enviada .row-name{color:var(--text-muted);font-weight:500;}
     <div class="sidebar-foot">
       <div class="user-badge" id="user-badge-row"></div>
       <div class="sync-status"><span class="sync-dot" id="sync-dot"></span><span id="sync-label">Dados salvos neste navegador</span></div>
-      <div style="font-size:10.5px;color:#4C5E82;padding:4px 2px 0;">Versão 2026-12-29.5</div>
+      <div style="font-size:10.5px;color:#4C5E82;padding:4px 2px 0;">Versão 2026-12-29.7</div>
     </div>
   </nav>
   <div class="main">
@@ -794,6 +799,10 @@ function renderChecklist(){
     '</div>';
   html += '<div class="chk-filterbar">'+
     '<div class="field"><input type="text" id="chk-busca" data-action="checklist-busca" placeholder="Buscar por município, código SAP ou unidade escolar..." value="'+esc(UI.checklistBusca||'')+'"></div>'+
+    '<div class="field field-select"><select id="chk-situacao" data-action="checklist-situacao" title="Filtrar por situação do envio">'+
+      [['todas','Enviadas e não enviadas'],['enviadas','Somente enviadas'],['pendentes','Somente não enviadas']].map(function(o){
+        return '<option value="'+o[0]+'"'+(filtro===o[0]?' selected':'')+'>'+o[1]+'</option>'; }).join('')+
+    '</select></div>'+
     '<div class="field field-select"><select id="chk-municipio" data-action="checklist-municipio"><option value="">Todos os municípios</option>'+
     checklistMunicipios().map(function(m){ return '<option value="'+esc(m)+'"'+(UI.checklistMunicipio===m?' selected':'')+'>'+esc(m)+'</option>'; }).join('')+
     '</select></div>'+
@@ -802,7 +811,7 @@ function renderChecklist(){
     (checklistRestaurarPendentes().length ? '<button class="btn btn-sm btn-primary" data-action="checklist-restaurar-lista" title="Marca as unidades de Salvador que você já tinha avisado">Recompor envios de Salvador ('+checklistRestaurarPendentes().length+')</button>' : '')+
     (checklistLerUndo() && checklistIsAdmin() ? '<button class="btn btn-sm" data-action="checklist-desfazer-lote" title="Restaura as marcações como estavam antes do último lote">&#8630; Desfazer último lote</button>' : '')+
     '</div>'+
-    '<div class="results-count">Exibindo <b>'+lista.length+'</b> de '+CHECKLIST_UNIDADES.length+' unidades · Marcações salvas e sincronizadas entre todas as máquinas conectadas · &#128274; Unidade marcada fica travada: só o administrador desmarca, com senha.</div>';
+    '<div class="results-count">Exibindo <b>'+lista.length+'</b> de '+CHECKLIST_UNIDADES.length+' unidades'+(filtro==='enviadas'?' (somente enviadas)':filtro==='pendentes'?' (somente não enviadas)':'')+' · Marcações salvas e sincronizadas entre todas as máquinas conectadas · &#128274; Unidade marcada fica travada: só o administrador desmarca, com senha.</div>';
   html += '</div>';
   if(lista.length===0){
     html += '<div class="empty-state"><span class="ic">&#9745;</span><h3>Nenhuma unidade encontrada</h3><p>Ajuste a busca ou o filtro de município.</p></div>';
@@ -882,8 +891,10 @@ function contatoUeePolos(){
 function contatoUeeVisiveis(){
   var termo = (UI.contatoUeeBusca||'').trim().toLowerCase();
   var polo = UI.contatoUeePolo||'';
+  var soSemWa = !!UI.contatoUeeSoSemWa;
   return contatoUeeMerged().filter(function(c){
     if(polo && c.polo!==polo) return false;
+    if(soSemWa && !contatoUeeTemSemWa(c)) return false;
     if(termo){
       var alvo = [c.escola,c.codSec,c.diretor,c.vice1,c.vice2,c.tecnicoEscola,c.municipio].join(' ').toLowerCase();
       if(alvo.indexOf(termo)===-1) return false;
@@ -903,16 +914,38 @@ function waLink(raw){
   if(numero.length<10 || numero.length>11) return null;
   return 'https://wa.me/55'+numero+'?text='+encodeURIComponent(WHATSAPP_MENSAGEM_PADRAO);
 }
-function contatoChip(nome, celular){
+/* Celular sem WhatsApp: marcado por número (campo semWa_<campoDoCelular> no registro da UEE).
+   Marcado, o número deixa de abrir o WhatsApp Web e aparece como "sem WhatsApp". */
+function contatoChip(nome, celular, c, field){
   var partes = [];
   if(nome) partes.push('<div>'+esc(nome)+'</div>');
   if(celular){
-    var link = waLink(celular);
+    var semWa = !!(c && field && c['semWa_'+field]);
+    var link = semWa ? null : waLink(celular);
     if(link) partes.push('<a href="'+link+'" target="_blank" rel="noopener" class="wa-chip" title="Abrir conversa no WhatsApp Web">&#128222; '+esc(celular)+'</a>');
+    else if(semWa) partes.push('<div class="wa-off" title="Número marcado como sem WhatsApp — use ligação">&#128245; '+esc(celular)+' <span class="wa-off-tag">sem WhatsApp</span></div>');
     else partes.push('<div class="muted-sm">'+esc(celular)+'</div>');
+    if(c && field && (semWa || waLink(celular))){
+      partes.push('<label class="wa-check" title="Marque se este número não tem WhatsApp"><input type="checkbox" data-action="contato-uee-semwa" data-id="'+esc(c.id)+'" data-field="'+field+'"'+(semWa?' checked':'')+'> não é WhatsApp</label>');
+    }
   }
   return partes.join('') || '<span class="muted-sm">&mdash;</span>';
 }
+function contatoUeeSetSemWa(id, field, valor){
+  if(!firebaseReady || !db){ toast('Isso exige conexão com o Firebase.', true); render(); return; }
+  var upd = {}; upd['semWa_'+field] = !!valor;
+  CONTATO_UEE_EDITS[id] = Object.assign({}, CONTATO_UEE_EDITS[id]||{}, upd);
+  render();
+  db.collection(CONTATO_UEE_COLLECTION).doc(id).set(upd, {merge:true}).then(function(){
+    toast(valor ? 'Número marcado como sem WhatsApp.' : 'Número voltou a abrir o WhatsApp.');
+  }).catch(function(err){
+    console.error(err);
+    if(err && err.code==='permission-denied'){ toast('As regras do Firestore ainda não liberam a coleção "sagp_contatos_uee". Peça ao Claude o texto atualizado das regras.', true); }
+    else { toast('Erro ao salvar. Verifique a internet.', true); }
+  });
+}
+var CONTATO_CELULAR_CAMPOS = ['celularDiretor','celularVice1','celularVice2','celularTecnicoEscola'];
+function contatoUeeTemSemWa(c){ return CONTATO_CELULAR_CAMPOS.some(function(f){ return c[f] && c['semWa_'+f]; }); }
 function renderContatoUee(){
   var lista = contatoUeeVisiveis();
   var total = CONTATO_UEE_BASE.length;
@@ -923,8 +956,10 @@ function renderContatoUee(){
     '<div class="field field-select"><select id="cuee-polo" data-action="contato-uee-polo"><option value="">Todos os polos</option>'+
     contatoUeePolos().map(function(p){ return '<option value="'+esc(p)+'"'+(UI.contatoUeePolo===p?' selected':'')+'>'+esc(p)+'</option>'; }).join('')+
     '</select></div>'+
+    (function(){ var n = contatoUeeMerged().filter(contatoUeeTemSemWa).length;
+      return '<button class="btn btn-sm'+(UI.contatoUeeSoSemWa?' btn-primary':'')+'" data-action="contato-uee-filtro-semwa" title="Mostrar só as escolas com algum número sem WhatsApp">&#128245; Sem WhatsApp ('+n+')</button>'; })()+
     '</div>'+
-    '<div class="results-count">Exibindo <b>'+lista.length+'</b> de '+total+' unidades escolares (UEE) &middot; Clique no número para abrir o WhatsApp Web &middot; Clique no lápis para atualizar um contato.</div>';
+    '<div class="results-count">Exibindo <b>'+lista.length+'</b> de '+total+' unidades escolares (UEE)'+(UI.contatoUeeSoSemWa?' (com número sem WhatsApp)':'')+' &middot; Clique no número para abrir o WhatsApp Web &middot; Marque "não é WhatsApp" quando o número não tiver WhatsApp &middot; Clique no lápis para atualizar um contato.</div>';
   html += '</div>';
   if(lista.length===0){
     html += '<div class="empty-state"><span class="ic">&#9742;</span><h3>Nenhum contato encontrado</h3><p>Ajuste a busca ou o filtro de polo.</p></div>';
@@ -936,9 +971,9 @@ function renderContatoUee(){
       html += '<tr>'+
         '<td style="white-space:nowrap">'+esc(c.polo||'&mdash;')+'<div class="muted-sm">'+esc(c.municipio||'')+'</div></td>'+
         '<td>'+esc(c.escola)+(c.codSec?'<div class="muted-sm">Cód. '+esc(c.codSec)+'</div>':'')+'</td>'+
-        '<td>'+contatoChip(c.diretor, c.celularDiretor)+(c.emailDiretor?'<div class="muted-sm">'+esc(c.emailDiretor)+'</div>':'')+'</td>'+
-        '<td>'+contatoChip(c.vice1, c.celularVice1)+(c.vice2?'<div style="margin-top:6px">'+contatoChip(c.vice2, c.celularVice2)+'</div>':'')+'</td>'+
-        '<td>'+contatoChip(c.tecnicoEscola, c.celularTecnicoEscola)+'</td>'+
+        '<td>'+contatoChip(c.diretor, c.celularDiretor, c, 'celularDiretor')+(c.emailDiretor?'<div class="muted-sm">'+esc(c.emailDiretor)+'</div>':'')+'</td>'+
+        '<td>'+contatoChip(c.vice1, c.celularVice1, c, 'celularVice1')+(c.vice2||c.celularVice2?'<div style="margin-top:6px">'+contatoChip(c.vice2, c.celularVice2, c, 'celularVice2')+'</div>':'')+'</td>'+
+        '<td>'+contatoChip(c.tecnicoEscola, c.celularTecnicoEscola, c, 'celularTecnicoEscola')+'</td>'+
         '<td>'+(c.telefoneUee?'<div class="muted-sm">'+esc(c.telefoneUee)+'</div>':'')+(c.emailUee?'<div class="muted-sm">'+esc(c.emailUee)+'</div>':'')+'</td>'+
         '<td style="max-width:220px">'+esc(c.endereco||'&mdash;')+'</td>'+
         '<td><button class="icon-btn" data-action="contato-uee-editar" data-id="'+esc(c.id)+'" title="Editar contato">&#9998;</button></td>'+
@@ -954,7 +989,9 @@ function openContatoUeeModal(id){
   if(!c) return;
   var root = byId('modal-root');
   var campo = function(label, field, value){
-    return '<div class="field"><label>'+label+'</label><input type="text" id="cuee-f-'+field+'" value="'+esc(value||'')+'"></div>';
+    var extra = CONTATO_CELULAR_CAMPOS.indexOf(field)!==-1
+      ? '<label class="check-inline"><input type="checkbox" id="cuee-semwa-'+field+'"'+(c['semWa_'+field]?' checked':'')+'> Este número não é WhatsApp</label>' : '';
+    return '<div class="field"><label>'+label+'</label><input type="text" id="cuee-f-'+field+'" value="'+esc(value||'')+'">'+extra+'</div>';
   };
   root.innerHTML =
     '<div class="modal-overlay" data-action="close-modal-bg">'+
@@ -984,6 +1021,7 @@ function saveContatoUeeModal(id){
   var campos = ['telefoneUee','diretor','celularDiretor','emailDiretor','vice1','celularVice1','vice2','celularVice2','tecnicoEscola','celularTecnicoEscola','emailUee','endereco'];
   var dados = {};
   campos.forEach(function(f){ var el=byId('cuee-f-'+f); dados[f]= el ? el.value.trim() : ''; });
+  CONTATO_CELULAR_CAMPOS.forEach(function(f){ var cb=byId('cuee-semwa-'+f); if(cb) dados['semWa_'+f] = cb.checked; });
   db.collection(CONTATO_UEE_COLLECTION).doc(id).set(dados, {merge:true}).then(function(){
     toast('Contato atualizado.');
     closeModal();
@@ -3556,6 +3594,7 @@ function handleDelegatedClick(e){
   else if(action==='checklist-desmarcar-visiveis'){ checklistLote(false); }
   else if(action==='checklist-desmarcar-um'){ checklistPedirDesmarcar(el.dataset.sap); }
   else if(action==='checklist-senha-ok'){ checklistConferirSenha(); }
+  else if(action==='contato-uee-filtro-semwa'){ UI.contatoUeeSoSemWa = !UI.contatoUeeSoSemWa; UI.needsScrollReset=true; render(); }
   else if(action==='checklist-desfazer-lote'){ checklistDesfazerLote(); }
   else if(action==='checklist-restaurar-lista'){ checklistRestaurarLista(); }
   else if(action==='contato-uee-editar'){ openContatoUeeModal(el.dataset.id); }
@@ -3606,7 +3645,9 @@ function handleDelegatedChange(e){
       return;
     }
     if(action==='checklist-municipio'){ UI.checklistMunicipio = el.value; render(); return; }
+    if(action==='checklist-situacao'){ UI.checklistFiltro = el.value || 'todas'; render(); return; }
     if(action==='contato-uee-polo'){ UI.contatoUeePolo = el.value; render(); return; }
+    if(action==='contato-uee-semwa'){ contatoUeeSetSemWa(el.dataset.id, el.dataset.field, el.checked); return; }
     if(action==='toggle-sem-telefone'){
       var newVal = el.checked;
       ['f-telefone','f-telefone2','f-telefone3'].forEach(function(inputId){
