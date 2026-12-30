@@ -431,7 +431,7 @@ tbody tr.row-chk-enviada .row-name{color:var(--text-muted);font-weight:500;}
     <div class="sidebar-foot">
       <div class="user-badge" id="user-badge-row"></div>
       <div class="sync-status"><span class="sync-dot" id="sync-dot"></span><span id="sync-label">Dados salvos neste navegador</span></div>
-      <div style="font-size:10.5px;color:#4C5E82;padding:4px 2px 0;">Versão 2026-12-29.7</div>
+      <div style="font-size:10.5px;color:#4C5E82;padding:4px 2px 0;">Versão 2026-12-29.8</div>
     </div>
   </nav>
   <div class="main">
@@ -906,23 +906,56 @@ function contatoUeeVisiveis(){
    o link do WhatsApp Web no formato wa.me/55DDDNUMERO. Retorna null se não achar nada. */
 /* Mensagem que já vem preenchida ao abrir a conversa no WhatsApp. */
 var WHATSAPP_MENSAGEM_PADRAO = 'Boa noite!\nInformo que os servidores relacionados em arquivo anexo, não terão seus contratos renovados, devendo registrar a frequência normalmente até o dia 30/12/2026.\nSolicito que a comunicação aos colaboradores seja realizada de forma imediata, a fim de evitar o comparecimento indevido aos postos de trabalho no dia 04/01/2027.';
+/* Aceita qualquer separação entre os dígitos (espaço, hífen, ponto, parênteses):
+   "71 99284 7691", "71 99262 -9775", "(71) 99284-7691", "7199270- 3781". Quando há mais de
+   um número no campo ("…/…"), usa o primeiro. Sem DDD (8 ou 9 dígitos), assume 71 — a base
+   de contatos é toda do NTE 26 (Salvador e região). */
+var WA_DDD_PADRAO = '71';
+/* Devolve todos os celulares encontrados no texto (um campo pode trazer dois ou três). */
+function waNumeros(raw){
+  var achados = [];
+  if(!raw) return achados;
+  var t = String(raw).match(/\d+/g) || [];
+  for(var i=0;i<t.length;i++){
+    var acc = '', ok = null, fim = i;
+    for(var j=i;j<t.length;j++){
+      acc += t[j];
+      var prox = (j+1<t.length) ? acc + t[j+1] : null;
+      var cabe = prox && prox.length<=11;
+      if(acc.length===13 && acc.indexOf('55')===0) acc = acc.slice(2);
+      if(acc.length===11 && acc.charAt(2)==='9'){ ok = acc; fim = j; break; }
+      if(cabe) continue;
+      if(acc.length===10 && /[6-9]/.test(acc.charAt(2))){ ok = acc.slice(0,2)+'9'+acc.slice(2); fim = j; }
+      else if(acc.length===9 && acc.charAt(0)==='9'){ ok = WA_DDD_PADRAO + acc; fim = j; }
+      else if(acc.length===8 && /[6-9]/.test(acc.charAt(0))){ ok = WA_DDD_PADRAO + '9' + acc; fim = j; }
+      break;
+    }
+    if(ok){ if(achados.indexOf(ok)===-1) achados.push(ok); i = fim; }
+  }
+  return achados;
+}
+function waNumero(raw){ return waNumeros(raw)[0] || null; }
+function waFmt(n){ return n.length===11 ? n.slice(0,2)+' '+n.slice(2,7)+'-'+n.slice(7) : n; }
 function waLink(raw){
-  if(!raw) return null;
-  var m = String(raw).match(/(\d{2})\D{0,3}(9?\d{4})-?(\d{4})/);
-  if(!m) return null;
-  var numero = m[1]+m[2]+m[3];
-  if(numero.length<10 || numero.length>11) return null;
+  var numero = waNumero(raw);
+  if(!numero) return null;
   return 'https://wa.me/55'+numero+'?text='+encodeURIComponent(WHATSAPP_MENSAGEM_PADRAO);
 }
 /* Celular sem WhatsApp: marcado por número (campo semWa_<campoDoCelular> no registro da UEE).
    Marcado, o número deixa de abrir o WhatsApp Web e aparece como "sem WhatsApp". */
 function contatoChip(nome, celular, c, field){
   var partes = [];
+  if(!celular && nome && waNumero(nome)){
+    var mNum = String(nome).match(/\(?\d[\d\s.\-()]{6,}\d/);
+    celular = mNum[0].trim();
+    nome = String(nome).replace(mNum[0],'').replace(/[\s\-–:]+$/,'').trim();
+  }
   if(nome) partes.push('<div>'+esc(nome)+'</div>');
   if(celular){
     var semWa = !!(c && field && c['semWa_'+field]);
-    var link = semWa ? null : waLink(celular);
-    if(link) partes.push('<a href="'+link+'" target="_blank" rel="noopener" class="wa-chip" title="Abrir conversa no WhatsApp Web">&#128222; '+esc(celular)+'</a>');
+    var nums = semWa ? [] : waNumeros(celular);
+    if(nums.length===1) partes.push('<a href="'+waLink(nums[0])+'" target="_blank" rel="noopener" class="wa-chip" title="Abrir conversa no WhatsApp Web">&#128222; '+esc(celular)+'</a>');
+    else if(nums.length>1) nums.forEach(function(n){ partes.push('<div><a href="'+waLink(n)+'" target="_blank" rel="noopener" class="wa-chip" title="Abrir conversa no WhatsApp Web">&#128222; '+esc(waFmt(n))+'</a></div>'); });
     else if(semWa) partes.push('<div class="wa-off" title="Número marcado como sem WhatsApp — use ligação">&#128245; '+esc(celular)+' <span class="wa-off-tag">sem WhatsApp</span></div>');
     else partes.push('<div class="muted-sm">'+esc(celular)+'</div>');
     if(c && field && (semWa || waLink(celular))){
@@ -969,13 +1002,13 @@ function renderContatoUee(){
       '</tr></thead><tbody>';
     lista.forEach(function(c){
       html += '<tr>'+
-        '<td style="white-space:nowrap">'+esc(c.polo||'&mdash;')+'<div class="muted-sm">'+esc(c.municipio||'')+'</div></td>'+
+        '<td style="white-space:nowrap">'+(esc(c.polo)||'&mdash;')+'<div class="muted-sm">'+esc(c.municipio||'')+'</div></td>'+
         '<td>'+esc(c.escola)+(c.codSec?'<div class="muted-sm">Cód. '+esc(c.codSec)+'</div>':'')+'</td>'+
         '<td>'+contatoChip(c.diretor, c.celularDiretor, c, 'celularDiretor')+(c.emailDiretor?'<div class="muted-sm">'+esc(c.emailDiretor)+'</div>':'')+'</td>'+
         '<td>'+contatoChip(c.vice1, c.celularVice1, c, 'celularVice1')+(c.vice2||c.celularVice2?'<div style="margin-top:6px">'+contatoChip(c.vice2, c.celularVice2, c, 'celularVice2')+'</div>':'')+'</td>'+
         '<td>'+contatoChip(c.tecnicoEscola, c.celularTecnicoEscola, c, 'celularTecnicoEscola')+'</td>'+
         '<td>'+(c.telefoneUee?'<div class="muted-sm">'+esc(c.telefoneUee)+'</div>':'')+(c.emailUee?'<div class="muted-sm">'+esc(c.emailUee)+'</div>':'')+'</td>'+
-        '<td style="max-width:220px">'+esc(c.endereco||'&mdash;')+'</td>'+
+        '<td style="max-width:220px">'+(esc(c.endereco)||'&mdash;')+'</td>'+
         '<td><button class="icon-btn" data-action="contato-uee-editar" data-id="'+esc(c.id)+'" title="Editar contato">&#9998;</button></td>'+
         '</tr>';
     });
