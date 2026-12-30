@@ -421,7 +421,7 @@ tbody tr.row-chk-enviada .row-name{color:var(--text-muted);font-weight:500;}
     <div class="sidebar-foot">
       <div class="user-badge" id="user-badge-row"></div>
       <div class="sync-status"><span class="sync-dot" id="sync-dot"></span><span id="sync-label">Dados salvos neste navegador</span></div>
-      <div style="font-size:10.5px;color:#4C5E82;padding:4px 2px 0;">Versão 2026-12-29.1</div>
+      <div style="font-size:10.5px;color:#4C5E82;padding:4px 2px 0;">Versão 2026-12-29.2</div>
     </div>
   </nav>
   <div class="main">
@@ -762,13 +762,15 @@ function contatoUeeVisiveis(){
 }
 /* Extrai o primeiro telefone celular plausível (DDD + 8 ou 9 dígitos) de um texto e monta
    o link do WhatsApp Web no formato wa.me/55DDDNUMERO. Retorna null se não achar nada. */
+/* Mensagem que já vem preenchida ao abrir a conversa no WhatsApp. */
+var WHATSAPP_MENSAGEM_PADRAO = 'Boa noite!\nInformo que os servidores relacionados em arquivo anexo, não terão seus contratos renovados, devendo registrar a frequência normalmente até o dia 30/12/2026.\nSolicito que a comunicação aos colaboradores seja realizada de forma imediata, a fim de evitar o comparecimento indevido aos postos de trabalho no dia 04/01/2027.';
 function waLink(raw){
   if(!raw) return null;
   var m = String(raw).match(/(\d{2})\D{0,3}(9?\d{4})-?(\d{4})/);
   if(!m) return null;
   var numero = m[1]+m[2]+m[3];
   if(numero.length<10 || numero.length>11) return null;
-  return 'https://wa.me/55'+numero;
+  return 'https://wa.me/55'+numero+'?text='+encodeURIComponent(WHATSAPP_MENSAGEM_PADRAO);
 }
 function contatoChip(nome, celular){
   var partes = [];
