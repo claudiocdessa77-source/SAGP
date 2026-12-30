@@ -431,7 +431,7 @@ tbody tr.row-chk-enviada .row-name{color:var(--text-muted);font-weight:500;}
     <div class="sidebar-foot">
       <div class="user-badge" id="user-badge-row"></div>
       <div class="sync-status"><span class="sync-dot" id="sync-dot"></span><span id="sync-label">Dados salvos neste navegador</span></div>
-      <div style="font-size:10.5px;color:#4C5E82;padding:4px 2px 0;">Versão 2026-12-29.8</div>
+      <div style="font-size:10.5px;color:#4C5E82;padding:4px 2px 0;">Versão 2026-12-30.1</div>
     </div>
   </nav>
   <div class="main">
@@ -905,12 +905,28 @@ function contatoUeeVisiveis(){
 /* Extrai o primeiro telefone celular plausível (DDD + 8 ou 9 dígitos) de um texto e monta
    o link do WhatsApp Web no formato wa.me/55DDDNUMERO. Retorna null se não achar nada. */
 /* Mensagem que já vem preenchida ao abrir a conversa no WhatsApp. */
-var WHATSAPP_MENSAGEM_PADRAO = 'Boa noite!\nInformo que os servidores relacionados em arquivo anexo, não terão seus contratos renovados, devendo registrar a frequência normalmente até o dia 30/12/2026.\nSolicito que a comunicação aos colaboradores seja realizada de forma imediata, a fim de evitar o comparecimento indevido aos postos de trabalho no dia 04/01/2027.';
+var WHATSAPP_MENSAGEM_PADRAO = '{SAUDACAO}!\nInformo que os servidores relacionados em arquivo anexo, não terão seus contratos renovados, devendo registrar a frequência normalmente até o dia 30/12/2026.\nSolicito que a comunicação aos colaboradores seja realizada de forma imediata, a fim de evitar o comparecimento indevido aos postos de trabalho no dia 04/01/2027.';
 /* Aceita qualquer separação entre os dígitos (espaço, hífen, ponto, parênteses):
    "71 99284 7691", "71 99262 -9775", "(71) 99284-7691", "7199270- 3781". Quando há mais de
    um número no campo ("…/…"), usa o primeiro. Sem DDD (8 ou 9 dígitos), assume 71 — a base
    de contatos é toda do NTE 26 (Salvador e região). */
 var WA_DDD_PADRAO = '71';
+/* Saudação conforme o horário da Bahia: 05h–11h59 Bom dia · 12h–17h59 Boa tarde · 18h–04h59 Boa noite. */
+function saudacaoAtual(){
+  var h;
+  try{ h = parseInt(new Intl.DateTimeFormat('pt-BR',{hour:'numeric',hour12:false,timeZone:'America/Bahia'}).format(new Date()),10); }
+  catch(e){ h = new Date().getHours(); }
+  if(isNaN(h)) h = new Date().getHours();
+  h = h % 24;
+  return (h>=5 && h<12) ? 'Bom dia' : (h>=12 && h<18) ? 'Boa tarde' : 'Boa noite';
+}
+function waMensagem(){ return WHATSAPP_MENSAGEM_PADRAO.replace('{SAUDACAO}', saudacaoAtual()); }
+/* A saudação é recalculada no momento do clique (a página pode ficar aberta de manhã até a noite). */
+document.addEventListener('click', function(e){
+  var a = e.target.closest && e.target.closest('a.wa-chip');
+  if(!a || !a.href) return;
+  a.href = a.href.replace(/([?&]text=)[^&]*/, '$1'+encodeURIComponent(waMensagem()));
+}, true);
 /* Devolve todos os celulares encontrados no texto (um campo pode trazer dois ou três). */
 function waNumeros(raw){
   var achados = [];
@@ -939,7 +955,7 @@ function waFmt(n){ return n.length===11 ? n.slice(0,2)+' '+n.slice(2,7)+'-'+n.sl
 function waLink(raw){
   var numero = waNumero(raw);
   if(!numero) return null;
-  return 'https://wa.me/55'+numero+'?text='+encodeURIComponent(WHATSAPP_MENSAGEM_PADRAO);
+  return 'https://wa.me/55'+numero+'?text='+encodeURIComponent(waMensagem());
 }
 /* Celular sem WhatsApp: marcado por número (campo semWa_<campoDoCelular> no registro da UEE).
    Marcado, o número deixa de abrir o WhatsApp Web e aparece como "sem WhatsApp". */
